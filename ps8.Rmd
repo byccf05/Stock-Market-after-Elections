@@ -1,0 +1,525 @@
+---
+title: "ps8"
+author: '3036239542'
+date: "2026-11-04"
+output: pdf_document
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(nycflights13)
+library(kableExtra)
+library(lubridate)
+```
+
+***1 NYC flights***
+
+1. Create a table showing average arrival delay for the year, by day of
+the week and for four-hour blocks. Use the actual arrival time to put
+flights into one of the four-hour blocks. Do you notice any patterns?
+
+```{r}
+block_size <- 4
+
+flights2 <- flights %>%
+  filter(!is.na(arr_time),
+         !is.na(dep_time),
+         !is.na(arr_delay)) %>%
+  mutate(
+    arr_time = arr_time %% 2400,
+    arr_hour = arr_time %/% 100,
+     sched_dt = make_datetime(year, month, day,
+                             sched_dep_time %/% 100, sched_dep_time %% 100),
+    dep_dt   = sched_dt + minutes(dep_delay),
+    dep_hhmm = hour(dep_dt) * 100 + minute(dep_dt),
+    arr_date = as_date(dep_dt) + (arr_time < dep_hhmm),  
+    weekday  = wday(arr_date, label = TRUE, abbr = FALSE, week_start = 1)
+  ) #Use actual arrival date to categorize weekday
+
+flights2 <- flights2 %>%
+  mutate(
+    block_start = (arr_hour %/% block_size) * block_size,
+    time_block  = sprintf("%02d:00-%02d:59", block_start, block_start + block_size - 1)
+  )
+```
+
+
+
+```{r}
+
+sum(is.na(flights2$time_block))
+range(flights2$arr_hour)
+```
+
+```{r}
+  delay_tbl <- flights2 %>%
+  summarize(
+    AvgDelay = mean(arr_delay),
+    .by = c(weekday, time_block)
+  ) %>%
+  complete(weekday, time_block) %>% 
+  arrange(weekday, time_block)%>%
+  pivot_wider(names_from = time_block,values_from = AvgDelay)
+
+kable(delay_tbl,
+booktabs = TRUE,
+caption ='Average arrival delay for the year',
+digits=3) %>%
+kableExtra::kable_styling(position ='center')
+```
+
+***Pattern*** : For commons among weekdays, arrivals from 04:00 to 11:59
+are early on average,average delays turn positive in the afternoon and
+increase steadily through the day. "00:00-03:50" has the largest delay.
+
+***2.Elections and the Stock Market***
+
+```{r}
+library(tidyquant)
+gspc <- tq_get('^GSPC',
+             get ='stock.prices',
+             from = '1948-01-01')
+saveRDS(gspc,"~/Desktop/R/gspc.rds")
+gspc <- readRDS("~/Desktop/R/gspc.rds")
+```
+
+```{r}
+ele.date<-read_csv("~/Desktop/R/election_dates_1948_2026.csv")
+pre.in.off<-read_csv("~/Desktop/R/president_in_office_on_election_day_1948_2026.csv")
+pre.ele<-read_csv("~/Desktop/R/presidential_elections_1948_2024.csv")
+mid.seat.ch<-
+  read_csv("~/Desktop/R/midterm_house_seat_changes_1950_2022.csv")
+par.div<-read_csv("~/Desktop/R/house_party_divisions_1947_2027.csv")
+```
+
+***2.Read in the election files and the S&P 500 data.***
+
+```{r merge}
+elections<-
+  ele.date%>%
+  left_join(pre.in.off,by=c('year'='year','election_type'='election_type'))%>%
+  left_join(pre.ele,by=c('year'='election_year'))%>%
+  left_join(mid.seat.ch%>%
+              select(-president_party),by=c('year'='year'))
+```
+
+***How many rows does each file have?***
+
+```{r}
+row_counts <- tibble(
+  file = c("election_dates", 
+           "president_in_office",
+           "presidential_elections",
+           "midterm_house_seat_changes",
+           "house_party_divisions",
+           "gspc (S&P 500)"),
+  rows = c(nrow(ele.date),
+           nrow(pre.in.off),
+           nrow(pre.ele),
+           nrow(mid.seat.ch),
+           nrow(par.div),
+           nrow(gspc)
+           )
+  )
+kable(row_counts,
+      col.names = c("File", "Rows"),
+      format.args = list(big.mark = ",")
+      )
+```
+
+***Which years are in election_dates but not in
+midterm_house_seat_changes, and why?***
+
+```{r}
+setdiff(ele.date$year, mid.seat.ch$year)
+```
+
+"election dates" include from both presidential election year and
+midterm election year but "midterm_house_seat_changes" is only consisted
+of midterm election year.
+
+***2.2 The election***
+
+***3.Presidential elections***
+
+```{r}
+presidential1948to2024<-elections%>%
+  filter(election_type=="presidential",
+         year>=1948,
+         year<=2024)
+presidential1948to2024%>%
+  summarize(
+    democrats_wins=sum(winner_party == "D"),
+    republican_wins=sum(winner_party == "R"),
+    party_change = sum(winner_party != president_party)
+  )%>%
+  kable(
+    booktabs = TRUE,
+    caption ='Party Win in the Presidential Elections,1948-2024',
+    col.names = c("Democrats wins", "Republicans wins", "White House party
+                  changes")
+    ) %>%
+kableExtra::kable_styling(position ='center')
+```
+
+***4.Midterm elections***
+
+```{r}
+MT1950to2022<-elections%>%
+  filter(
+    election_type=="midterm",
+    year>=1950,
+    year<=2022
+  ) 
+  
+MT1950to2022%>%
+  group_by(president_party)%>%
+  summarize(
+    n_midterms = n(),
+    p_seatgain=sum(change>0),
+    majority_hold=sum(house_majority_after==president_party)
+    )%>%
+  kable(
+    booktabs = TRUE,
+    caption ='Party Win in the Midterm Elections,1950-2022',
+    col.names = c("President Party", "Counts", "Counts of Gained Seats","Counts of Majority hold after elections")
+    ) %>%
+kableExtra::kable_styling(position ='center')
+```
+
+***5. Party control over the House after Midterm***
+
+```{r}
+MT1950to2022%>%
+  summarize(
+    dem_maj=sum(house_majority_after=="D"),
+    rep_after=sum(house_majority_after=="R"),
+    sum(house_majority_before!=house_majority_after)
+  )%>%
+  kable(
+    booktabs = TRUE,
+    caption ='Counts of House Majority and Control flips in Midterm Elections,1950-2022',
+    col.names = c("Democrats", "Republicans", "Flips")
+    ) %>%
+kableExtra::kable_styling(position ='center')
+```
+
+```{r}
+MT1950to2022%>%
+ filter(house_majority_before!=house_majority_after)%>%
+  select(year,house_majority_before,house_majority_after)%>%
+  kable(
+    booktabs = TRUE,
+    caption ='Control flips in Midterm Elections,1950-2022',
+    col.names = c("Year", "House Majority before Elections", "House Majority after Elections")
+    ) %>%
+kableExtra::kable_styling(position ='center')
+  
+```
+
+6.**Divided government**
+
+```{r}
+MT1950to2022%>%
+  mutate(period=ifelse(year<1990,"before 1990","since 1990"),
+         divided=(house_majority_after!=president_party))%>%
+  summarize(
+    unified=sum(!divided),
+    divided=sum(divided),
+    .by=period
+    )%>%
+  kable(
+    booktabs = TRUE,
+    caption ='Unified and Divided Government in Midterm Elections before and after 1990',
+    col.names = c("Period", "Unified", "Divided")
+    ) %>%
+kableExtra::kable_styling(position ='center')
+  
+```
+
+How many midterms produced unified government, and how many divided ?
+
+The government was unified for 5 times and divided for 14 times in the
+midterm elections.
+
+Has divided government become more or less common since 1990 than before
+1990?
+
+Divided Government has become more common since 1990 for 8 times
+compared to 6 times before 1990.
+
+7.  ***Bar Chart of Seat changes***
+
+```{r}
+flip <- MT1950to2022 %>%
+  filter(house_majority_before != house_majority_after)
+
+MT1950to2022%>%
+  ggplot(
+   aes(x=factor(year),
+    y=change,
+    fill=president_party
+    )
+  )+
+  geom_col()+
+  geom_hline(yintercept = 0)+
+  labs(
+    title="House seat change of the president’s party at each midterm,1950-2022",
+    y="Change in House seats",
+    x="Year")+
+  scale_y_continuous(limits = c(-65, 10))+
+  geom_text(data=flip,
+              aes(label = "Flip"),
+               vjust =1.3,
+            size=3)+
+  geom_text(aes(y = change / 2, 
+                label = change),
+            color = "white", size = 3)+
+    scale_fill_manual(
+      values = c("D" = "blue", "R" = "red"),
+      name="President's party")+
+    theme_minimal()+
+  theme(axis.text.x=element_text(angle=60, hjust=1)) 
+      
+```
+
+Tables in question 4 only counts gains and holds but not showing the
+changes of house seats of the president party, while the bar chart shows
+the president party each midterm election, the extent of changes across
+each election by the height of the bars. The bar chart also shows that
+seat loss does not necessarily mean flip.
+
+***8.Plot: the House over time.***
+
+```{r}
+house<-par.div%>%
+   mutate(start_year = as.integer(substr(years, 1, 4)),
+         end_year   = as.integer(substr(years, 6, 9)), #extract year
+         election_year = start_year + 1) %>%
+  left_join(pre.in.off %>% 
+              select(year, president_party),
+            by = c("election_year" = "year"))
+sum(is.na(house$president_party))
+house.long<-house%>%
+  pivot_longer(cols=c(democrats,republicans),
+               names_to="party",
+               values_to = "seats")
+```
+
+```{r}
+house.long%>%
+  ggplot(
+    aes(
+      x=start_year,
+      y=seats,
+      color=party
+    ) )+
+  geom_rect(data = house,
+            aes(xmin = start_year, xmax = end_year,
+                ymin = -Inf, ymax = Inf, fill = president_party),
+            alpha = 0.15, inherit.aes = FALSE)+
+  geom_line()+
+  geom_hline(yintercept = 218, linetype = "dashed", color = "black")+
+  scale_color_manual(values = c("democrats" = "blue", "republicans" = "red"),
+                     labels = c("democrats" = "Democrats", "republicans" = "Republicans"))+
+  scale_fill_manual(values = c("D" = "blue", "R" = "red"),
+                    labels = c("D" = "Democrats", "R" = "Republicans"))+
+  scale_x_continuous(breaks = seq(1950, 2025, by = 10))+
+  labs(x = "Year", y = "House seats",
+       color = "House seats", fill = "President's party") +
+  ggtitle("Party seats in the U.S. House, 1947-2027")+
+  theme_minimal(base_size = 12)
+```
+
+Describe the long-run pattern.
+
+Democrats dominated the House seats from the late 1940s through the
+early 1990s. Republicans gain seats starting from 1996 presidential
+elections and occupy 230 seats , 26 seats more than that of Democracts.
+Starting from 1996, the gap of house seats between 2 parties has reduced
+and house seat control over often changes.
+
+***2.3 The stock market around elections***
+
+\*\*\*9. shade not based on congress
+
+```{r}
+gspc <- gspc %>% mutate(date = as.Date(date))
+elections <- elections %>% mutate(election_date = as.Date(election_date))
+```
+
+```{r}
+pres.continous.shade <- elections %>%
+  arrange(election_date) %>%
+  mutate(xmin = election_date,
+         xmax = lead(election_date, default = max(gspc$date)))
+         
+gspc%>%
+  ggplot(
+    aes(x=date,y=close
+    ))+
+      geom_rect(data = pres.continous.shade,
+            aes(xmin = xmin, xmax = xmax, ymin = min(gspc$adjusted), ymax = max(gspc$adjusted),
+                fill = president_party),
+            alpha = 0.15, inherit.aes = FALSE) +
+  geom_line()+
+      geom_vline(data=elections,
+                 aes(xintercept = election_date, linetype = election_type),
+                 color="grey",
+                 alpha=0.7)+
+      scale_y_log10()+
+      scale_linetype_manual(values = c("presidential" = "solid",
+                                "midterm" = "dashed"),
+                     name = "Election type")+
+      scale_fill_manual(values = c("D" = "blue","R" = "red"),
+                        name = "President’s party",
+                        labels = c("D" = "Democrats", "R" = "Republicans"),
+                        )+
+      labs(x="Year",y="S&P 500 (log scale)")+
+      ggtitle("S&P 500 and U.S. elections, 1948-2026")+
+      theme_minimal(base_size = 12)
+```
+
+Why is a log scale the right choice for a series that runs from about 15
+to several thousand? S&P 500 went from about 15 in 1948 to several
+thousand today.Using log scale displays steady growth as a straight
+line. 
+10. a.Sort the data by date and compute the daily return as close
+/ lag(close) - 1. Number the trading days with row_number(), so that “30
+trading days after day 0” is the row number plus 30. How many midterms
+and how many event days do you have? Check that every midterm has all 61
+days.
+
+```{r}
+# sort ,daily return, trading-day number
+gspc <- gspc %>%
+  arrange(date) %>%
+  mutate(td  = row_number(),
+         ret = close / lag(close) - 1)
+#day0
+elections <- elections %>%
+  mutate(day0_td   = map_int(election_date, ~ sum(gspc$date < .x)),
+         day0_date = gspc$date[day0_td],
+         day0_adj  = gspc$adjusted[day0_td]) 
+```
+
+```{r}
+MT1950to2022 <- elections %>%
+  filter(election_type == "midterm", year >= 1950, year <= 2022)
+
+# one row per midterm per event day t = -30,.., +30
+events <- MT1950to2022 %>%
+  select(year, day0_td) %>%
+  crossing(t = -30:30) %>%          
+  mutate(td = day0_td + t) %>%                  
+  left_join(gspc %>% select(td, date, ret), by = "td")
+
+# checks
+nrow(MT1950to2022)                                        
+n_distinct(events$t)                              
+
+events %>% 
+  count(year) %>%
+  summarize(every_mid_term_61days = all(n == 61))   
+                          
+```
+
+19 midterm elections and 61 event days.
+
+```{r}
+sum(is.na(events$ret)) #to check no na in ret in events
+```
+
+b.Plot the average return (in percent) against t as a bar chart. Add a
+horizontal line at zero and a dashed vertical line between t = 0 and t =
+1, where the election result becomes known.
+
+```{r}
+avg <- events %>%
+  group_by(t) %>%
+  summarize(avg_ret = mean(ret) * 100)
+
+avg %>%
+  ggplot(aes(x = t,
+             y = avg_ret)) +
+  geom_col(fill = "grey", width = 0.8) +
+  geom_hline(yintercept = 0,color="black") +
+  geom_vline(xintercept = 0.5,
+             linetype = "dashed") +
+  labs(x = "Trading days relative to day 0",
+       y = "Average daily return (%)") +
+  ggtitle("Average S&P 500 return around midterm elections,1950-2022") +
+  theme_minimal(base_size = 12)
+```
+
+c.  Add a second plot of the cumulative average return from t= -30.
+
+```{r}
+avg<-avg%>%mutate(cum_ret = cumsum(avg_ret))
+
+cross_t <- max(avg$t[avg$cum_ret <= 0]) + 1
+turn    <- avg %>% filter(t == cross_t)
+peak <-  avg%>% filter(cum_ret == max(cum_ret))
+
+avg %>%
+  ggplot(aes(x = t, y = cum_ret)) +
+  geom_line() +
+  geom_point(data = turn, size = 3, color = "red") +
+  geom_text(data = turn,
+            aes(label = paste0(" t = ", t)),
+            hjust = 1.1, vjust = -0.8) +
+  geom_point(data = peak, size = 3, color = "green")+
+  geom_text(data = peak,
+            aes(label = paste0("t = ",t, " (", round(cum_ret, 1), "%)")),
+            vjust = 5) +
+  scale_y_continuous(breaks = seq(-1, 6, by = 1),
+                     labels = function(x) paste0(x),
+                     ) +
+  geom_hline(yintercept = 0) +
+  geom_vline(xintercept = 0.5, linetype = "dashed") +
+  labs(x = "Trading days relative to day 0",
+       y = "Cumulative average return (%)") +
+  ggtitle("Cumulative average return from t = -30 ") +
+  theme_minimal(base_size = 12)
+```
+
+Describe what happens before and after the election. Before elections,
+for the 1st 16 trading days,the cumulative line is slightly negative.The
+market rose about 3.5 to 4 percentage points in the three weeks before
+Election Day. After midterm elections, the S&P 500 has tended to rise on
+average in the following weeks. It slightly droped but then rose again
+to a peak of about +5.3% around t = 25. Is the move after the election
+larger than the day-to-day noise you see in part (b)? No.Compared to the
+individual day-to-day return volatility (noise) seen in the bar chart in
+part (b), the post-election upward trend is smooth and pronounced,
+indicating the resolution of election uncertainty.
+
+11. Find one pattern in the data that you think could help predict how
+    the stock market will move in the next few weeks after the 2026
+    midterm. Support it with at least one plot or table.
+
+```{r}
+post <- elections %>%
+  filter(election_type == "midterm", year >= 1950, year <= 2022) %>%
+  mutate(price0   = gspc$adjusted[day0_td],
+         price30  = gspc$adjusted[day0_td + 30],
+         ret30    = (price30 / price0 - 1) * 100)
+post %>%
+  ggplot(aes(x = factor(year), y = ret30)) +
+  geom_col() +
+  scale_y_continuous(breaks = seq(-10, 8, by = 2),
+                     labels = function(x) paste0(x),
+                     )+
+  geom_hline(yintercept = 0) +
+  labs(x = "Midterm year", y = "Return, day 0 to day +30 (%)") +
+  ggtitle("S&P 500 in the 30 trading days after midterm elections") +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_text(angle = 60, hjust = 1))
+```
+
+Returns tends to rise after midterms. From the bar chart, S&P 500 rose
+for 12 times after the mideterm elections among 19 elections.
